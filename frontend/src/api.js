@@ -37,13 +37,7 @@ const createAxiosInstance = ({ file = false } = {}) => {
       return response
     }
     ,
-    (error) => {
-      if (error.response.data && error.response.headers?.['content-type'] === 'application/json') {
-        const newError = { response: { data: {} } }
-        newError.response.data = humps.camelizeKeys(error.response.data)
-      }
-      return Promise.reject(error)
-    })
+    (error) => Promise.reject(error))
 
   return instance
 }

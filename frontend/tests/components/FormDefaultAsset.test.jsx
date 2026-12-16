@@ -1,8 +1,11 @@
+/* global jest, describe, it, beforeEach, expect */
 import React from 'react';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, createMockProps, mockAsset } from '../utils/test-utils';
 import FormDefaultAsset from '../../src/assets/components/FormDefaultAsset';
+
+jest.unmock('react-hook-form');
 
 // Mock the useDefaultAssetMutations hook
 const mockMutateCreateDefaultAsset = jest.fn();
@@ -15,6 +18,7 @@ jest.mock('../../src/assets/hooks/useDefaultAssetMutations', () => ({
     mutateCreateDefaultAsset: mockMutateCreateDefaultAsset,
     errorDefaultAsset: {},
     setError: mockSetError,
+    clearFieldError: jest.fn(),
     mutateUpdateDefaultAsset: mockMutateUpdateDefaultAsset,
   }),
 }));
@@ -209,10 +213,9 @@ describe('FormDefaultAsset Component', () => {
 
       await user.click(screen.getByText('Acreditado'));
       
-      // Wait for the value to update
       await waitFor(() => {
-        // The select field value might be checked via form.watch, so verify the option was selected
-        expect(screen.queryByText('Acreditado')).not.toBeInTheDocument(); // Menu should close
+        expect(tipoServicoField).toHaveTextContent('Acreditado');
+        expect(tipoServicoField).toHaveAttribute('aria-expanded', 'false');
       });
     });
 
@@ -237,10 +240,9 @@ describe('FormDefaultAsset Component', () => {
 
       await user.click(screen.getByText('Digital'));
       
-      // Wait for the value to update
       await waitFor(() => {
-        // The select field value might be checked via form.watch, so verify the option was selected
-        expect(screen.queryByText('Digital')).not.toBeInTheDocument(); // Menu should close
+        expect(tipoSinalField).toHaveTextContent('Digital');
+        expect(tipoSinalField).toHaveAttribute('aria-expanded', 'false');
       });
     });
 
@@ -255,16 +257,16 @@ describe('FormDefaultAsset Component', () => {
       render(<FormDefaultAsset {...props} />);
 
       // Find number inputs by role with name matchers
-      const minimoField = screen.getByRole('spinbutton', { name: /valor mínimo/i });
-      const maximoField = screen.getByRole('spinbutton', { name: /valor máximo/i });
+      const minimoField = screen.getByRole('textbox', { name: /valor mínimo/i });
+      const maximoField = screen.getByRole('textbox', { name: /valor máximo/i });
       const resolucaoField = screen.getByRole('spinbutton', { name: /resolução/i });
 
       await user.type(minimoField, '0');
       await user.type(maximoField, '100');
       await user.type(resolucaoField, '0.01');
 
-      expect(minimoField).toHaveValue(0);
-      expect(maximoField).toHaveValue(100);
+      expect(minimoField).toHaveValue('0');
+      expect(maximoField).toHaveValue('100');
       expect(resolucaoField).toHaveValue(0.01);
     });
   });
@@ -280,10 +282,12 @@ describe('FormDefaultAsset Component', () => {
       };
       render(<FormDefaultAsset {...props} />);
 
-      // Fill in required field
-      // Material-UI TextField - use getByRole with name matcher
       const descricaoField = screen.getByRole('textbox', { name: /descrição/i });
       await user.type(descricaoField, 'Novo Instrumento');
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: /tipo de serviço/i }));
+      await user.click(screen.getByRole('option', { name: 'Acreditado' }));
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: /tipo de sinal/i }));
+      await user.click(screen.getByRole('option', { name: 'Digital' }));
 
       // Submit form
       const submitButton = screen.getByText('Criar Instrumento');
@@ -418,13 +422,11 @@ describe('FormDefaultAsset Component', () => {
       };
       render(<FormDefaultAsset {...props} />);
 
-      const minimoField = screen.getByRole('spinbutton', { name: /valor mínimo/i });
-      const maximoField = screen.getByRole('spinbutton', { name: /valor máximo/i });
+      const minimoField = screen.getByRole('textbox', { name: /valor mínimo/i });
+      const maximoField = screen.getByRole('textbox', { name: /valor máximo/i });
 
-      expect(minimoField).toHaveAttribute('type', 'number');
-      expect(maximoField).toHaveAttribute('type', 'number');
-      expect(minimoField).toHaveAttribute('step', 'any');
-      expect(maximoField).toHaveAttribute('step', 'any');
+      expect(minimoField).toHaveAttribute('inputmode', 'decimal');
+      expect(maximoField).toHaveAttribute('inputmode', 'decimal');
     });
   });
 
