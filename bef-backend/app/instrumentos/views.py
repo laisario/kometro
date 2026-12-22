@@ -68,9 +68,11 @@ from django.db.models import Q
 from django.db import transaction, IntegrityError
 from clientes.permissions import NivelPermission
 from rkp_platform.pagination import CustomPagination
+from rkp_platform.observability import record_client_id, safe_traceback
 from django.db.models import Count
 from rest_framework.decorators import action
 from rest_framework import response, status
+from rest_framework.exceptions import PermissionDenied, NotFound
 from django.db.models import Prefetch
 from rest_framework import pagination
 from clientes.models import Cliente
@@ -99,13 +101,24 @@ class InstrumentoPagination(CustomPagination):
     max_page_size = MAX_EXPORT_ITEMS
 
 
-def file_storage_error_response(exc, *, operation, calibracao_id, certificado_id=None):
-    logger.exception(
-        "File storage failure operation=%s calibracao_id=%s certificado_id=%s: %s",
+def file_storage_error_response(
+    exc, *, operation, calibracao_id, certificado_id=None, request_id=None
+):
+    safe_certificate_id = None
+    if type(certificado_id) is int:
+        safe_certificate_id = certificado_id
+    elif isinstance(certificado_id, str) and re.fullmatch(
+        r"[1-9][0-9]{0,17}", certificado_id
+    ):
+        safe_certificate_id = int(certificado_id)
+    logger.error(
+        "File storage failure operation=%s calibracao_id=%s "
+        "certificado_id=%s request_id=%s traceback=%s",
         operation,
         calibracao_id,
-        certificado_id,
-        exc,
+        safe_certificate_id,
+        request_id,
+        safe_traceback(exc),
     )
     return response.Response(
         FILE_STORAGE_ERROR_RESPONSE,
@@ -137,6 +150,15 @@ class InstrumentoDoClienteViewSet(viewsets.ModelViewSet):
     cliente_field = "cliente"
     permission_classes = [NivelPermission]
     pagination_class = InstrumentoPagination
+
+    def get_object(self):
+        obj = super().get_object()
+        record_client_id(self.request, obj.cliente_id)
+        return obj
+
+    def perform_create(self, serializer):
+        obj = serializer.save()
+        record_client_id(self.request, obj.cliente_id)
 
     def get_serializer_class(self, *args, **kwargs):
         user = self.request.user
@@ -331,8 +353,14 @@ class InstrumentoDoClienteViewSet(viewsets.ModelViewSet):
                 task = generate_instrument_export.apply_async(args=[str(job.id)])
                 job.celery_task_id = task.id
                 job.save(update_fields=("celery_task_id",))
-            except Exception:
-                logger.exception("Failed to queue instrument export job %s", job.id)
+            except Exception as exc:
+                logger.error(
+                    "Failed to queue instrument export job %s "
+                    "request_id=%s traceback=%s",
+                    job.id,
+                    getattr(request, "request_id", None),
+                    safe_traceback(exc),
+                )
                 job.status = InstrumentExportJob.Status.FAILED
                 job.error_message = INSTRUMENT_EXPORT_ERROR_MESSAGE
                 job.finished_at = timezone.now()
@@ -439,8 +467,12 @@ class InstrumentoDoClienteViewSet(viewsets.ModelViewSet):
                     INSTRUMENT_EXPORT_UNAVAILABLE_RESPONSE,
                     status=status.HTTP_410_GONE,
                 )
-            logger.exception(
-                "Failed to open instrument export file for job %s", job.id
+            logger.error(
+                "Failed to open instrument export file for job %s "
+                "request_id=%s traceback=%s",
+                job.id,
+                getattr(request, "request_id", None),
+                safe_traceback(exc),
             )
             return response.Response(
                 FILE_STORAGE_ERROR_RESPONSE,
@@ -657,8 +689,11 @@ class InstrumentoViewSet(viewsets.ModelViewSet):
                     ).distinct()
                 else:
                     queryset = queryset.none()
-            except Exception as e:
-                print(e, 'error')
+            except Exception:
+                logger.error(
+                    "instrument_base_filter_failed request_id=%s",
+                    getattr(self.request, "request_id", None),
+                )
                 queryset = queryset.none()
         else:
             if cliente_id:
@@ -668,8 +703,11 @@ class InstrumentoViewSet(viewsets.ModelViewSet):
                         clientes_acesso__cliente_id=cliente_id,
                         clientes_acesso__ativo=True
                     ).distinct()
-                except Exception as e:
-                    print(f"Error filtering by cliente_id: {e}")
+                except Exception:
+                    logger.error(
+                        "instrument_base_client_filter_failed request_id=%s",
+                        getattr(self.request, "request_id", None),
+                    )
                     queryset = queryset.none()
 
         # Always return ordered queryset - SearchFilter will handle the search
@@ -689,12 +727,21 @@ class InstrumentoViewSet(viewsets.ModelViewSet):
                     ).exists()
                     
                     if not has_access:
-                        from rest_framework.exceptions import PermissionDenied
-                        raise PermissionDenied("Você não tem acesso a este instrumento")
-            except Exception as e:
-                print(f"Error checking instrument access: {e}")
-                from rest_framework.exceptions import PermissionDenied
-                raise PermissionDenied("Erro ao verificar acesso ao instrumento")
+                        raise PermissionDenied(
+                            "Você não tem acesso a este instrumento"
+                        )
+            except PermissionDenied:
+                raise PermissionDenied(
+                    "Erro ao verificar acesso ao instrumento"
+                )
+            except Exception:
+                logger.error(
+                    "instrument_base_access_check_failed request_id=%s",
+                    getattr(self.request, "request_id", None),
+                )
+                raise PermissionDenied(
+                    "Erro ao verificar acesso ao instrumento"
+                )
         else:
             cliente_id = self.request.query_params.get('cliente_id')
             if cliente_id:
@@ -710,14 +757,16 @@ class InstrumentoViewSet(viewsets.ModelViewSet):
                     if instrumento_base_cliente:
                         return instrumento_base_cliente
                     else:
-                        from rest_framework.exceptions import NotFound
                         raise NotFound("Instrumento não encontrado para este cliente")
                 except Cliente.DoesNotExist:
-                    from rest_framework.exceptions import NotFound
                     raise NotFound("Cliente não encontrado")
-                except Exception as e:
-                    print(f"Error getting InstrumentoBaseCliente for staff: {e}")
-                    from rest_framework.exceptions import NotFound
+                except NotFound:
+                    raise NotFound("Erro ao buscar instrumento do cliente")
+                except Exception:
+                    logger.error(
+                        "instrument_base_client_lookup_failed request_id=%s",
+                        getattr(self.request, "request_id", None),
+                    )
                     raise NotFound("Erro ao buscar instrumento do cliente")
         
         return obj
@@ -746,13 +795,17 @@ class InstrumentoViewSet(viewsets.ModelViewSet):
             else:
                 cliente = request.user.clientes.first()
             if cliente:
+                record_client_id(request, cliente.id)
                 InstrumentoBaseCliente.objects.get_or_create(
                     instrumento=serializer.instance,
                     cliente=cliente,
                     defaults={'ativo': True}
                 )
-        except Exception as e:
-            print(f"Error creating InstrumentoBaseCliente relationship: {e}")
+        except Exception:
+            logger.error(
+                "instrument_base_client_association_failed request_id=%s",
+                getattr(request, "request_id", None),
+            )
 
         read_serializer = InstrumentoReadSerializer(serializer.instance, context={'request': request})
         return response.Response(read_serializer.data, status=status.HTTP_201_CREATED)
@@ -773,8 +826,11 @@ class InstrumentoViewSet(viewsets.ModelViewSet):
                         cliente=cliente,
                         defaults={'ativo': True}
                     )
-            except Exception as e:
-                print(f"Error updating InstrumentoBaseCliente relationship: {e}")
+            except Exception:
+                logger.error(
+                    "instrument_base_client_update_failed request_id=%s",
+                    getattr(request, "request_id", None),
+                )
 
         read_serializer = InstrumentoReadSerializer(serializer.instance, context={'request': request})
         return response.Response(read_serializer.data)
@@ -795,8 +851,11 @@ class InstrumentoViewSet(viewsets.ModelViewSet):
                         return response.Response(status=status.HTTP_204_NO_CONTENT)
                     else:
                         return response.Response(status=status.HTTP_404_NOT_FOUND)
-            except Exception as e:
-                print(f"Error removing InstrumentoBaseCliente relationship: {e}")
+            except Exception:
+                logger.error(
+                    "instrument_base_client_remove_failed request_id=%s",
+                    getattr(request, "request_id", None),
+                )
                 return response.Response(
                     {'detail': 'Erro ao remover instrumento'},
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR
@@ -936,9 +995,7 @@ class InstrumentoViewSet(viewsets.ModelViewSet):
         try:
             if request.user.is_staff:
                 cliente_id = request.data.get('cliente')
-                print(f"Staff user - cliente_id from request: {cliente_id}")
                 cliente = Cliente.objects.get(id=cliente_id) if cliente_id else None
-                print(f"Cliente found: {cliente}")
             else:
                 cliente = request.user.clientes.first()
             
@@ -958,8 +1015,11 @@ class InstrumentoViewSet(viewsets.ModelViewSet):
             else:
                 return response.Response(status=status.HTTP_404_NOT_FOUND)
                 
-        except Exception as e:
-            print(f"Error removing instrument from client: {e}")
+        except Exception:
+            logger.error(
+                "instrument_remove_from_client_failed request_id=%s",
+                getattr(request, "request_id", None),
+            )
             return response.Response(
                 {'detail': 'Erro ao remover instrumento'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
@@ -1026,6 +1086,7 @@ class CalibracaoViewSet(viewsets.ModelViewSet):
                     exc,
                     operation="adicionar_certificado",
                     calibracao_id=calibracao.id,
+                    request_id=getattr(request, "request_id", None),
                 )
             return response.Response(
                 certificado_data,
@@ -1057,6 +1118,7 @@ class CalibracaoViewSet(viewsets.ModelViewSet):
                         operation="anexar_certificado",
                         calibracao_id=None,
                         certificado_id=certificado_id,
+                        request_id=getattr(request, "request_id", None),
                     )
                 return response.Response(
                     anexo_data, status=status.HTTP_201_CREATED
@@ -1138,6 +1200,7 @@ class CalibracaoViewSet(viewsets.ModelViewSet):
                 operation="atualizar_certificado",
                 calibracao_id=calibracao.id,
                 certificado_id=certificado.id,
+                request_id=getattr(request, "request_id", None),
             )
 
         return response.Response(

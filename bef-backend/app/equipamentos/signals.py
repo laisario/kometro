@@ -10,18 +10,35 @@ logger = logging.getLogger(__name__)
 @receiver(post_save, sender="equipamentos.Categoria")
 def rebuild_frontend_categoria_equipamento_save(sender, instance, **kwargs):
     action = "created" if kwargs.get("created", False) else "updated"
-    logger.info(f"Equipamento Categoria {instance.pk} ({instance.nome}) {action} - scheduling frontend rebuild")
-    transaction.on_commit(lambda: trigger_frontend_rebuild(categoria_id=instance.pk, action=action))
+    logger.info(
+        "Equipamento Categoria %s %s - scheduling frontend rebuild",
+        instance.pk,
+        action,
+    )
+    transaction.on_commit(
+        lambda: trigger_frontend_rebuild(
+            categoria_id=instance.pk, action=action
+        )
+    )
 
 
 @receiver(post_delete, sender="equipamentos.Categoria")
 def rebuild_frontend_categoria_equipamento_delete(sender, instance, **kwargs):
-    logger.info(f"Equipamento Categoria {instance.pk} ({instance.nome}) deleted - scheduling frontend rebuild")
-    transaction.on_commit(lambda: trigger_frontend_rebuild(categoria_id=instance.pk, action="deleted"))
+    logger.info(
+        "Equipamento Categoria %s deleted - scheduling frontend rebuild",
+        instance.pk,
+    )
+    transaction.on_commit(
+        lambda: trigger_frontend_rebuild(
+            categoria_id=instance.pk, action="deleted"
+        )
+    )
 
 
 @receiver(post_save, sender="equipamentos.Equipamento")
 def rebuild_frontend_equipamento(sender, instance, **kwargs):
     action = "created" if kwargs.get("created", False) else "updated"
-    logger.info(f"Equipamento {instance.pk} ({instance.nome}) {action} - scheduling frontend rebuild")
+    logger.info(
+        "Equipamento %s %s - scheduling frontend rebuild", instance.pk, action
+    )
     transaction.on_commit(lambda: trigger_frontend_rebuild(action=action))

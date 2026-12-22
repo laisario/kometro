@@ -126,6 +126,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    "rkp_platform.observability.RequestObservabilityMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.security.SecurityMiddleware",
@@ -167,6 +168,7 @@ ALLOWED_HOSTS = [
 
 CORS_ALLOW_CREDENTIALS = True
 CORS_EXPOSE_HEADERS = [
+    "X-Request-ID",
     "Content-Disposition",
     "X-Matched-Count",
     "X-Exported-Count",
@@ -276,7 +278,19 @@ LOGGING = {
     "disable_existing_loggers": False,
     "handlers": {
         "console": {
-            "class": "logging.StreamHandler",
+            "class": "rkp_platform.observability.SafeStreamHandler",
+            "formatter": "application_json",
+        },
+        "http_console": {
+            "class": "rkp_platform.observability.SafeStreamHandler",
+            "formatter": "http_json",
+        },
+        "null": {"class": "logging.NullHandler"},
+    },
+    "formatters": {
+        "http_json": {"()": "rkp_platform.observability.JsonLogFormatter"},
+        "application_json": {
+            "()": "rkp_platform.observability.SafeApplicationFormatter"
         },
     },
     "root": {
@@ -287,7 +301,38 @@ LOGGING = {
         "django": {
             "handlers": ["console"],
             "level": os.getenv("DJANGO_LOG_LEVEL", "INFO"),
-            "propagate": True,
+            "propagate": False,
+        },
+        "django.request": {"handlers": ["null"], "propagate": False},
+        "django.security": {
+            "handlers": ["console"],
+            "level": "WARNING",
+            "propagate": False,
+        },
+        "celery": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+        "celery.task": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+        "celery.worker": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+        "celery.beat": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+        "rkp_platform.http": {
+            "handlers": ["http_console"],
+            "level": "INFO",
+            "propagate": False,
         },
     },
 }

@@ -334,9 +334,9 @@ def _find_tipo_instrumento_deterministico(*, descricao, modelo=None, fabricante=
         tipo = base.first()
         ids = list(base.values_list("id", flat=True)[:10])
         logger.warning(
-            "TipoInstrumento duplicado. descricao=%r modelo=%r fabricante=%r resolucao=%r "
-            "chosen_id=%s ids_sample=%s",
-            descricao_n, modelo_n, fabricante_n, resolucao, tipo.id, ids
+            "Duplicate instrument type chosen_id=%s ids_sample=%s",
+            tipo.id,
+            ids,
         )
         return tipo, False
 

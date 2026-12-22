@@ -177,9 +177,16 @@ def expire_instrument_export_job(job):
             storage = get_instrument_export_storage()
             if storage.exists(file_name):
                 storage.delete(file_name)
-        except Exception:
+        except Exception as exc:
             file_was_removed = False
-            logger.exception("Failed to delete instrument export file for job %s", job.id)
+            from rkp_platform.observability import safe_traceback
+
+            logger.error(
+                "Failed to delete instrument export file for job %s "
+                "traceback=%s",
+                job.id,
+                safe_traceback(exc),
+            )
 
     job.status = InstrumentExportJob.Status.EXPIRED
     job.file_name = "" if file_was_removed else file_name

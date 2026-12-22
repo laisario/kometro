@@ -2274,7 +2274,8 @@ class CalibracaoFileStorageErrorTest(TransactionTestCase):
         )
         self.assertIn("operation=adicionar_certificado", logs.output[0])
         self.assertIn(f"calibracao_id={self.calibracao.id}", logs.output[0])
-        self.assertIn("HeadObject", logs.output[0])
+        self.assertIn("ClientError", logs.output[0])
+        self.assertNotIn("Forbidden", logs.output[0])
 
     def test_anexar_retorna_503_quando_storage_falha(self):
         certificado = Certificado.objects.create(

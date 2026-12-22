@@ -27,6 +27,7 @@ from .services import (
     get_instrument_export_storage,
     user_can_access_instrument_export_job,
 )
+from rkp_platform.observability import safe_traceback
 from dateutil.relativedelta import relativedelta
 
 
@@ -56,13 +57,8 @@ def enviar_email(data):
             recipient_list=data["to_email"],
             fail_silently=False,
         )
-        print("Enviado com sucesso!")
-    except Exception as e:
-        print("Aconteu o erro de email:", e)
-        import traceback
-
-        logger.error("Erro ao enviar email: %s", str(e))
-        logger.debug("Traceback:\n%s", traceback.format_exc())
+    except Exception:
+        logger.error("Instrument expiration email delivery failed")
 
 
 @shared_task
@@ -236,16 +232,23 @@ def generate_instrument_export(job_id):
             "job_id": str(job.id),
             "exported_count": job.exported_count,
         }
-    except Exception:
-        logger.exception("Instrument export job %s failed", job_id)
+    except Exception as exc:
+        logger.error(
+            "Instrument export job %s failed traceback=%s",
+            job_id,
+            safe_traceback(exc),
+        )
         if saved_file_name:
             try:
                 storage = get_instrument_export_storage()
                 if storage.exists(saved_file_name):
                     storage.delete(saved_file_name)
-            except Exception:
-                logger.exception(
-                    "Failed to remove partial file for export job %s", job_id
+            except Exception as exc:
+                logger.error(
+                    "Failed to remove partial file for export job %s "
+                    "traceback=%s",
+                    job_id,
+                    safe_traceback(exc),
                 )
         InstrumentExportJob.objects.filter(id=job_id).exclude(
             status=InstrumentExportJob.Status.EXPIRED
