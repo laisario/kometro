@@ -228,7 +228,14 @@ class OrdemServicoViewSet(viewsets.ModelViewSet):
                 request.data.get('informacoes_adicionais'),
             )
         except Exception as exc:
-            logger.exception("Failed to queue Technical Visit proposal generation task: %s", exc)
+            from rkp_platform.observability import safe_traceback
+
+            logger.error(
+                "Failed to queue Technical Visit proposal generation task "
+                "request_id=%s traceback=%s",
+                getattr(request, "request_id", None),
+                safe_traceback(exc),
+            )
             return Response(
                 {"detail": "Não foi possível iniciar a geração da proposta em segundo plano."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,

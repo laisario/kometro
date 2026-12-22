@@ -1,5 +1,7 @@
 import os
+import logging.config
 from celery import Celery
+from celery import signals
 from celery.schedules import crontab
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "rkp_platform.settings")
@@ -8,6 +10,15 @@ app = Celery("rkp_platform")
 
 app.config_from_object("django.conf:settings", namespace="CELERY")
 app.autodiscover_tasks()
+
+
+@signals.setup_logging.connect
+def configure_safe_worker_logging(**kwargs):
+    """Keep Celery from replacing the sanitized Django logging handlers."""
+    from django.conf import settings
+
+    logging.config.dictConfig(settings.LOGGING)
+
 
 app.conf.beat_schedule = {
     "enviar-emails-documentos-expirados": {

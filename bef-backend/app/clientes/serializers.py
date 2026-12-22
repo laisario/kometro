@@ -12,7 +12,6 @@ from instrumentos.models import Calibracao, Instrumento, InstrumentoDoCliente, R
 from propostas.models import Proposta
 from documentos.models import Documento, Revisao
 import logging
-from .logging_utils import mask_sensitive_data
 
 logger = logging.getLogger(__name__)
 
@@ -576,11 +575,6 @@ class ClienteCreateSerializer(serializers.Serializer):
         empresa_data = validated_data.get("empresa")
         endereco_data = validated_data.get("endereco")
         criterio = validated_data.get("criterio_frequencia_padrao", "C")
-        logger.info(
-            "[CLIENT_CREATE_SERIALIZER_START] validated_data=%s",
-            mask_sensitive_data(validated_data),
-        )
-
         try:
             empresa, empresa_created = Empresa.objects.get_or_create(
                 cnpj=empresa_data.get("cnpj"),
@@ -592,13 +586,6 @@ class ClienteCreateSerializer(serializers.Serializer):
                     "isento": empresa_data.get("isento", False),
                 }
             )
-            logger.info(
-                "[CLIENT_CREATE_EMPRESA_READY] empresa_id=%s empresa_created=%s cnpj=%s",
-                empresa.id,
-                empresa_created,
-                empresa_data.get("cnpj"),
-            )
-
             uf, uf_created = UF.objects.get_or_create(sigla=endereco_data.get("uf"))
             cidade, cidade_created = Cidade.objects.get_or_create(uf=uf, nome=endereco_data.get("cidade"))
             bairro, bairro_created = Bairro.objects.get_or_create(cidade=cidade, nome=endereco_data.get("bairro"))
@@ -639,10 +626,5 @@ class ClienteCreateSerializer(serializers.Serializer):
             )
 
             return cliente
-        except Exception as exc:
-            logger.exception(
-                "[CLIENT_CREATE_SERIALIZER_EXCEPTION] error=%s validated_data=%s",
-                exc,
-                mask_sensitive_data(validated_data),
-            )
+        except Exception:
             raise

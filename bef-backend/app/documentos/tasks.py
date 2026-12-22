@@ -10,6 +10,7 @@ from django.conf import settings
 import logging
 from django.db.models import Count, F
 from clientes.serializers import UserSerializer
+from rkp_platform.observability import task_failure_event
 
 logger = logging.getLogger(__name__)
 
@@ -35,13 +36,14 @@ def enviar_email(data):
             recipient_list=[data["to_email"]],
             fail_silently=False,
         )
-        print("Enviado com sucesso!")
-    except Exception as e:
-        print("Aconteu o erro de email:", e)
-        import traceback
-
-        logger.error("Erro ao enviar email: %s", str(e))
-        logger.debug("Traceback:\n%s", traceback.format_exc())
+    except Exception as exc:
+        logger.error(
+            "document_email_failed",
+            extra={"safe_event": task_failure_event(
+                "document_email", exc,
+                object_id=data.get("variables", {}).get("documento_id"),
+            )},
+        )
 
 
 @shared_task

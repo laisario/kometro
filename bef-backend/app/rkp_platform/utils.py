@@ -75,12 +75,6 @@ def trigger_frontend_rebuild(post_id=None, categoria_id=None, action=None, max_r
                 return False  # Don't retry on 404
             else:
                 error_msg = f"GitHub API returned status {response.status_code}"
-                try:
-                    error_body = response.json()
-                    if "message" in error_body:
-                        error_msg += f": {error_body['message']}"
-                except:
-                    error_msg += f": {response.text[:200]}"
                 
                 logger.warning(f"{error_msg} - {context}")
                 
@@ -94,24 +88,31 @@ def trigger_frontend_rebuild(post_id=None, categoria_id=None, action=None, max_r
                 else:
                     # Don't retry on client errors (4xx except 429)
                     return False
-                    
+
         except requests.exceptions.Timeout:
-            logger.warning(f"Request timeout (attempt {attempt}/{max_retries}) - {context}")
+            logger.warning(
+                "Request timeout (attempt %s/%s) - %s",
+                attempt, max_retries, context,
+            )
             if attempt < max_retries:
                 wait_time = retry_delay * (2 ** (attempt - 1))
                 logger.info(f"Retrying in {wait_time} seconds...")
                 time.sleep(wait_time)
                 continue
-        except requests.exceptions.RequestException as e:
-            logger.error(f"Request failed: {str(e)} (attempt {attempt}/{max_retries}) - {context}")
+        except requests.exceptions.RequestException:
+            logger.error(
+                f"Request failed (attempt {attempt}/{max_retries}) - {context}"
+            )
             if attempt < max_retries:
                 wait_time = retry_delay * (2 ** (attempt - 1))
                 logger.info(f"Retrying in {wait_time} seconds...")
                 time.sleep(wait_time)
                 continue
-        except Exception as e:
-            logger.exception(f"Unexpected error triggering GitHub workflow - {context}: {str(e)}")
+        except Exception:
+            logger.error(
+                "Unexpected error triggering GitHub workflow - %s", context
+            )
             return False
-    
+
     logger.error(f"Failed to trigger GitHub Actions workflow after {max_retries} attempts - {context}")
     return False

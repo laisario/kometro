@@ -30,7 +30,6 @@ from .serializers import (
 from .tasks import enviar_email_reset_senha
 import logging
 
-logger = logging.getLogger(__name__)
 from rest_framework.views import APIView
 from rest_framework.decorators import action
 import jwt
@@ -40,13 +39,14 @@ from django.utils import timezone
 import os
 from .tasks import update_clients, update_dashboard_stats
 from .permissions import NivelPermission
-from .logging_utils import get_authorization_metadata, get_user_log_data, mask_sensitive_data
 from rest_framework.decorators import action
 from .mixins import ClienteScopedQuerysetMixin
+from rkp_platform.observability import record_client_id
 from django.db.models import Exists, OuterRef
 from django.db.models import Prefetch
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 
+logger = logging.getLogger(__name__)
 
 class LoginView(TokenObtainPairView):
     permission_classes = (AllowAny,)
@@ -107,71 +107,24 @@ class ClienteViewSet(viewsets.ModelViewSet):
         return super().get_permissions()
 
     def create(self, request, *args, **kwargs):
-        user_log_data = get_user_log_data(request.user)
-        auth_log_data = get_authorization_metadata(request)
-
-        logger.info(
-            "[CLIENT_CREATE_START] method=%s path=%s user_id=%s email=%s username=%s "
-            "is_staff=%s is_authenticated=%s has_authorization_header=%s "
-            "authorization_prefix=%s token_type=%s",
-            request.method,
-            request.path,
-            user_log_data["user_id"],
-            user_log_data["email"],
-            user_log_data["username"],
-            user_log_data["is_staff"],
-            user_log_data["is_authenticated"],
-            auth_log_data["has_authorization_header"],
-            auth_log_data["authorization_prefix"],
-            auth_log_data["token_type"],
-        )
-        logger.info("[CLIENT_CREATE_PAYLOAD] user_id=%s data=%s", user_log_data["user_id"], mask_sensitive_data(request.data))
-
-        try:
-            if not request.user.is_staff:
-                logger.warning(
-                    "[CLIENT_CREATE_PERMISSION_DENIED] user_id=%s email=%s username=%s "
-                    "is_staff=%s is_authenticated=%s path=%s",
-                    user_log_data["user_id"],
-                    user_log_data["email"],
-                    user_log_data["username"],
-                    user_log_data["is_staff"],
-                    user_log_data["is_authenticated"],
-                    request.path,
-                )
-                return Response(
-                    {"detail": "Only staff users can create clients."},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-
-            serializer = self.get_serializer(data=request.data)
-            if not serializer.is_valid():
-                logger.warning(
-                    "[CLIENT_CREATE_VALIDATION_ERROR] user_id=%s errors=%s payload=%s",
-                    user_log_data["user_id"],
-                    serializer.errors,
-                    mask_sensitive_data(request.data),
-                )
-                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-            cliente = serializer.save()
-            logger.info(
-                "[CLIENT_CREATE_SUCCESS] user_id=%s cliente_id=%s",
-                user_log_data["user_id"],
-                cliente.id,
-            )
+        if not request.user.is_staff:
             return Response(
-                ClienteSerializer(cliente).data,
-                status=status.HTTP_201_CREATED
+                {"detail": "Only staff users can create clients."},
+                status=status.HTTP_403_FORBIDDEN,
             )
-        except Exception as exc:
-            logger.exception(
-                "[CLIENT_CREATE_EXCEPTION] user_id=%s error=%s",
-                user_log_data["user_id"],
-                exc,
+
+        serializer = self.get_serializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                serializer.errors, status=status.HTTP_400_BAD_REQUEST
             )
-            raise
-        
+
+        cliente = serializer.save()
+        record_client_id(request, cliente.id)
+        return Response(
+            ClienteSerializer(cliente).data, status=status.HTTP_201_CREATED
+        )
+
     @action(detail=True, methods=["patch"], permission_classes=[NivelPermission])
     def atualizar_criterio_frequencia_padrao(self, request, pk=None):
         cliente = self.get_object()
@@ -252,9 +205,9 @@ class UserAdminViewSet(viewsets.ModelViewSet):
         user = self.get_object()
         if not user.is_active:
             logger.info(
-                "[USER_SOFT_DELETE_SKIPPED] user_id=%s username=%s requested_by_user_id=%s reason=already_inactive",
+                "[USER_SOFT_DELETE_SKIPPED] user_id=%s "
+                "requested_by_user_id=%s reason=already_inactive",
                 user.id,
-                user.username,
                 request.user.id if request.user.is_authenticated else None,
             )
             return Response(status=status.HTTP_204_NO_CONTENT)
@@ -262,9 +215,8 @@ class UserAdminViewSet(viewsets.ModelViewSet):
         user.is_active = False
         user.save(update_fields=["is_active"])
         logger.info(
-            "[USER_SOFT_DELETED] user_id=%s username=%s requested_by_user_id=%s",
+            "[USER_SOFT_DELETED] user_id=%s requested_by_user_id=%s",
             user.id,
-            user.username,
             request.user.id if request.user.is_authenticated else None,
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -554,15 +506,10 @@ class RequestPasswordReset(generics.GenericAPIView):
 
             nome = user.first_name or user.username
             
-            logger.info(f"Enviando email de reset para {email}, nome: {nome}, url: {reset_url}")
-            
             try:
                 enviar_email_reset_senha.apply_async(args=[email, nome, reset_url])
-                logger.info(f"Email enviado com sucesso para {email}")
-            except Exception as e:
-                logger.error(f"Erro ao enviar email: {str(e)}")
-        else:
-            logger.info(f"Tentativa de reset para email não cadastrado: {email}")
+            except Exception:
+                logger.error("Password reset dispatch failed")
 
         return Response({
             'success': 'Se o email estiver cadastrado, você receberá um link para resetar sua senha.'

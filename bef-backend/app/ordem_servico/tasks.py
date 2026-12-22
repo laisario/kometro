@@ -82,7 +82,7 @@ def criar_ordens_servico_proposta(self, proposta_id):
         return {"status": "success", "os_ids": os_created}
         
     except Exception as exc:
-        logger.error(f"Error creating OS for proposta {proposta_id}: {exc}")
+        logger.error("Error creating OS for proposta %s", proposta_id)
         raise self.retry(exc=exc, countdown=60 * (2 ** self.request.retries))
 
 
@@ -137,5 +137,8 @@ def criar_proposta_visita_tecnica(self, ordem_servico_id, instrumento_ids, infor
 
         return {"status": "success", "proposta_id": proposta.id}
     except Exception as exc:
-        logger.error(f"Error creating proposal from Technical Visit OS {ordem_servico_id}: {exc}")
-        raise self.retry(exc=exc, countdown=60 * (2 ** self.request.retries))
+        logger.error(
+            "Error creating proposal from Technical Visit OS %s",
+            ordem_servico_id,
+        )
+        raise self.retry(exc=exc, countdown=60 * (2**self.request.retries))
